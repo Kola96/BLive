@@ -645,6 +645,32 @@
                     android:focusableInTouchMode="true"
                     android:overScrollMode="never" />
 
+                <LinearLayout
+                    android:id="@+id/live_list_append_progress"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_alignParentBottom="true"
+                    android:layout_centerHorizontal="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="invisible">
+
+                    <ProgressBar
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:importantForAccessibility="no"
+                        android:indeterminate="true" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="正在加载更多"
+                        android:textColor="#D0D1D6"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
                 <!-- 状态视图 -->
                 <LinearLayout
                     android:id="@+id/live_list_loading_container"

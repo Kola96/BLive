@@ -11,7 +11,8 @@ data class LiveRecommendResponse(
 )
 
 data class LiveRecommendData(
-    @SerializedName("list") val list: List<RecommendRoomItem> = emptyList()
+    @SerializedName("list") val list: List<RecommendRoomItem> = emptyList(),
+    @SerializedName("has_more") val hasMore: Int? = null
 )
 
 data class RecommendRoomItem(

@@ -26,6 +26,7 @@ data class MainViewRefs(
     val gridTitle: TextView,
     val gridView: VerticalGridView,
     val loadingContainer: View,
+    val appendProgress: View,
     val emptyContainer: View,
     val errorContainer: View,
     val emptyRefreshButton: ImageButton,
@@ -33,6 +34,10 @@ data class MainViewRefs(
 )
 
 class MainUiRenderer(private val views: MainViewRefs) {
+    fun renderAppendProgress(isWaiting: Boolean) {
+        views.appendProgress.visibility = if (isWaiting) View.VISIBLE else View.INVISIBLE
+    }
+
     fun renderLoginState(isLoggedIn: Boolean) {
         if (isLoggedIn) {
             views.tabLogin.visibility = View.GONE

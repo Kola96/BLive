@@ -1,10 +1,13 @@
 package com.blive.tv.ui.main
 
-import android.util.Log
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.blive.tv.data.model.AreaLevel1
+import com.blive.tv.utils.AppRuntime
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -13,8 +16,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import android.content.Context
-import com.blive.tv.utils.AppRuntime
 
 class MainViewModel(
     private val repository: MainRepository
@@ -25,13 +26,8 @@ class MainViewModel(
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
 
-    private var recommendCache: List<LiveRoom> = emptyList()
-    private var recommendCacheTime: Long = 0L
-    private val cacheValidDurationMs = 10 * 60 * 1000L
-
-    private data class PartitionCacheKey(val level1Id: Int, val level2Id: Int)
-    private data class PartitionCacheEntry(val rooms: List<LiveRoom>, val timestamp: Long)
-    private val partitionCaches = mutableMapOf<PartitionCacheKey, PartitionCacheEntry>()
+    private val roomPager = LiveRoomPager(viewModelScope, repository::fetchLiveRoomPage, ::onLiveFeedUpdate)
+    private var partitionAreasRequest: Job? = null
 
     private var nextFocusToken = 1L
 
@@ -42,18 +38,10 @@ class MainViewModel(
         loadSearchHistory()
     }
 
-    private fun isRecommendCacheValid(): Boolean {
-        if (recommendCache.isEmpty()) return false
-        return System.currentTimeMillis() - recommendCacheTime < cacheValidDurationMs
-    }
-
-    private fun isPartitionCacheValid(level1Id: Int, level2Id: Int): Boolean {
-        val entry = partitionCaches[PartitionCacheKey(level1Id, level2Id)] ?: return false
-        return System.currentTimeMillis() - entry.timestamp < cacheValidDurationMs
-    }
-
     fun syncLoginState(isLoggedIn: Boolean) {
         if (!isLoggedIn) {
+            roomPager.clear()
+            partitionAreasRequest?.cancel()
             _screenState.value = MainScreenState(
                 isLoggedIn = false,
                 selectedTab = MainTabType.Login,
@@ -94,11 +82,17 @@ class MainViewModel(
     }
 
     fun refreshAfterResume() {
-        if (!_screenState.value.isLoggedIn) {
-            return
-        }
+        val state = _screenState.value
+        if (!state.isLoggedIn) return
+
         loadUserProfile()
-        refreshCurrentTab()
+        // Keep appended pages available when returning from a room deep in the grid.
+        val hasOpenFeed = when (state.selectedTab) {
+            MainTabType.Recommend -> state.recommendListState == LiveListState.Content
+            MainTabType.Partition -> state.partitionListState == LiveListState.Content
+            else -> false
+        }
+        if (!hasOpenFeed) refreshCurrentTab()
     }
 
     fun onTabFocused(tab: MainTabType) {
@@ -148,7 +142,10 @@ class MainViewModel(
         when (_screenState.value.selectedTab) {
             MainTabType.Following -> refreshFollowingRooms(force)
             MainTabType.Recommend -> refreshRecommendRooms(force)
-            MainTabType.Partition -> refreshPartitionRooms(force)
+            MainTabType.Partition -> {
+                if (_screenState.value.partitionAreas.isEmpty()) refreshPartitionAreas()
+                else refreshPartitionRooms(force)
+            }
             MainTabType.Search -> {
                 if (_screenState.value.isShowingSearchResult && _screenState.value.searchKeyword.isNotEmpty()) {
                     // 仅在强制刷新或结果为空时重新搜索，防止 onResume 触发刷新导致焦点丢失
@@ -203,57 +200,57 @@ class MainViewModel(
         }
     }
 
-    fun refreshRecommendRooms(force: Boolean = false) {
+    private fun refreshRecommendRooms(force: Boolean = false) {
+        if (_screenState.value.isLoggedIn) roomPager.refresh(LiveFeedKey.Recommend, force)
+    }
+
+    private fun onLiveFeedUpdate(key: LiveFeedKey, update: LiveFeedUpdate) {
         val state = _screenState.value
-        if (!state.isLoggedIn) {
-            return
-        }
-        if (state.isLoadingRecommend && !force) {
-            emitToast("正在刷新推荐直播间...")
-            return
-        }
-        if (!force && isRecommendCacheValid()) {
-            _screenState.update {
-                it.copy(
-                    recommendRooms = recommendCache,
-                    recommendListState = if (recommendCache.isEmpty()) LiveListState.Empty else LiveListState.Content,
-                    isLoadingRecommend = false
-                )
-            }
-            return
-        }
-        _screenState.update {
-            it.copy(
-                recommendListState = LiveListState.Loading,
-                isLoadingRecommend = true
-            )
-        }
-        viewModelScope.launch {
-            val result = repository.fetchRecommendRooms()
-            result.onSuccess { rooms ->
-                val normalizedRooms = rooms
-                    .filter { it.roomId > 0L }
-                    .distinctBy { it.roomId }
-                recommendCache = normalizedRooms
-                recommendCacheTime = System.currentTimeMillis()
+        if (!state.isLoggedIn) return
+
+        val tab = when (key) {
+            LiveFeedKey.Recommend -> {
                 _screenState.update {
                     it.copy(
-                        recommendRooms = normalizedRooms,
-                        recommendListState = if (normalizedRooms.isEmpty()) LiveListState.Empty else LiveListState.Content,
-                        isLoadingRecommend = false
+                        recommendRooms = update.rooms,
+                        recommendListState = update.state,
+                        isAppendingRecommend = update.isAppending
                     )
                 }
-            }.onFailure { error ->
+                MainTabType.Recommend
+            }
+            is LiveFeedKey.Partition -> {
+                if (key != partitionKey(state)) return
                 _screenState.update {
                     it.copy(
-                        recommendRooms = emptyList(),
-                        recommendListState = LiveListState.Error,
-                        isLoadingRecommend = false
+                        partitionRooms = update.rooms,
+                        partitionListState = update.state,
+                        isAppendingPartition = update.isAppending
                     )
                 }
-                emitToast("加载推荐直播间失败：${error.message}")
+                MainTabType.Partition
             }
         }
+        if (update.failed && state.selectedTab == tab) {
+            val message = if (update.state == LiveListState.Content) {
+                "暂未加载到更多直播间，在列表底部按 ↓ 重试"
+            } else {
+                "直播间加载失败，请刷新重试"
+            }
+            emitToast(message)
+        }
+    }
+
+    fun loadMoreRooms(tab: MainTabType, position: Int, prefetchDistance: Int, retry: Boolean): Boolean {
+        val state = _screenState.value
+        if (!state.isLoggedIn || state.selectedTab != tab) return false
+
+        val key = when (tab) {
+            MainTabType.Recommend -> LiveFeedKey.Recommend
+            MainTabType.Partition -> partitionKey(state)
+            else -> return false
+        }
+        return roomPager.loadMore(key, position, prefetchDistance, retry)
     }
 
     private fun refreshPartitionAreas() {
@@ -261,8 +258,9 @@ class MainViewModel(
         if (!state.isLoggedIn || state.isLoadingPartitionAreas) return
         
         _screenState.update { it.copy(isLoadingPartitionAreas = true, partitionListState = LiveListState.Loading) }
-        viewModelScope.launch {
+        partitionAreasRequest = viewModelScope.launch {
             val result = repository.fetchWebAreaList()
+            ensureActive()
             result.onSuccess { areas ->
                 val initialLevel1Id = if (areas.isNotEmpty()) areas[0].id else 0
                 _screenState.update {
@@ -291,73 +289,32 @@ class MainViewModel(
         }
     }
 
-    fun refreshPartitionRooms(force: Boolean = false) {
+    private fun refreshPartitionRooms(force: Boolean = false) {
         val state = _screenState.value
-        if (!state.isLoggedIn) return
-        if (state.isLoadingPartitionRooms && !force) {
-            emitToast("正在刷新分区直播间...")
-            return
-        }
-        
-        if (!force) {
-            val cacheKey = PartitionCacheKey(state.selectedLevel1AreaId, state.selectedLevel2AreaId)
-            val entry = partitionCaches[cacheKey]
-            if (entry != null && System.currentTimeMillis() - entry.timestamp < cacheValidDurationMs) {
-                _screenState.update {
-                    it.copy(
-                        partitionRooms = entry.rooms,
-                        partitionListState = if (entry.rooms.isEmpty()) LiveListState.Empty else LiveListState.Content,
-                        isLoadingPartitionRooms = false
-                    )
-                }
-                return
-            }
-        }
-        
-        _screenState.update {
-            it.copy(
-                isLoadingPartitionRooms = true,
-                partitionListState = LiveListState.Loading
-            )
-        }
-        viewModelScope.launch {
-            val result = repository.fetchAreaRooms(state.selectedLevel1AreaId, state.selectedLevel2AreaId, 1)
-            result.onSuccess { rooms ->
-                val cacheKey = PartitionCacheKey(state.selectedLevel1AreaId, state.selectedLevel2AreaId)
-                partitionCaches[cacheKey] = PartitionCacheEntry(rooms, System.currentTimeMillis())
-                
-                _screenState.update {
-                    it.copy(
-                        partitionRooms = rooms,
-                        partitionListState = if (rooms.isEmpty()) LiveListState.Empty else LiveListState.Content,
-                        isLoadingPartitionRooms = false
-                    )
-                }
-            }.onFailure { error ->
-                _screenState.update {
-                    it.copy(
-                        partitionRooms = emptyList(),
-                        partitionListState = LiveListState.Error,
-                        isLoadingPartitionRooms = false
-                    )
-                }
-                emitToast("分区直播间加载失败：${error.message}")
-            }
-        }
+        if (state.isLoggedIn) roomPager.refresh(partitionKey(state), force)
     }
+
+    private fun partitionKey(state: MainScreenState) =
+        LiveFeedKey.Partition(state.selectedLevel1AreaId, state.selectedLevel2AreaId)
 
     fun selectLevel1Area(areaId: Int) {
         val state = _screenState.value
         if (state.selectedLevel1AreaId == areaId) return
         val level1Index = resolveLevel1Index(state.partitionAreas, areaId)
+        roomPager.cancel(partitionKey(state))
         _screenState.update {
             it.copy(
                 selectedLevel1AreaId = areaId,
                 selectedLevel2AreaId = 0,
+                partitionRooms = emptyList(),
+                partitionListState = LiveListState.Loading,
+                isAppendingPartition = false,
+                pendingContentFocusRequest = PendingContentFocusRequest(),
                 partitionFocusState = it.partitionFocusState.copy(
                     level1Index = level1Index,
                     level2Index = 0,
-                    layer = PartitionFocusLayer.Level1
+                    layer = PartitionFocusLayer.Level1,
+                    gridRestoreState = GridRestoreState()
                 ),
                 focusRegion = FocusRegion.PartitionLevel1(level1Index),
                 focusIntent = createFocusIntent(FocusTarget.PartitionLevel1(level1Index))
@@ -370,12 +327,18 @@ class MainViewModel(
         val state = _screenState.value
         if (state.selectedLevel2AreaId == areaId) return
         val level2Index = resolveLevel2Index(state.partitionAreas, state.selectedLevel1AreaId, areaId)
+        roomPager.cancel(partitionKey(state))
         _screenState.update {
             it.copy(
                 selectedLevel2AreaId = areaId,
+                partitionRooms = emptyList(),
+                partitionListState = LiveListState.Loading,
+                isAppendingPartition = false,
+                pendingContentFocusRequest = PendingContentFocusRequest(),
                 partitionFocusState = it.partitionFocusState.copy(
                     level2Index = level2Index,
-                    layer = PartitionFocusLayer.Level2
+                    layer = PartitionFocusLayer.Level2,
+                    gridRestoreState = GridRestoreState()
                 ),
                 focusRegion = FocusRegion.PartitionLevel2(level2Index),
                 focusIntent = createFocusIntent(FocusTarget.PartitionLevel2(level2Index))
@@ -404,6 +367,11 @@ class MainViewModel(
 
     fun onGridFocused(tab: MainTabType, position: Int, roomId: Long) {
         _screenState.update {
+            if (it.selectedTab != tab ||
+                (tab == MainTabType.Partition && it.partitionRooms.getOrNull(position)?.roomId != roomId) ||
+                (tab == MainTabType.Recommend && it.recommendRooms.getOrNull(position)?.roomId != roomId)
+            ) return@update it
+
             val updatedRestoreStates = it.gridRestoreStates.toMutableMap().apply {
                 this[tab] = GridRestoreState(position, roomId)
             }

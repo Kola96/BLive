@@ -15,6 +15,7 @@ import com.bumptech.glide.Glide
 class LiveRoomAdapter(
     private var columnCount: Int,
     private val onFirstRowUp: (Int) -> Unit,
+    private val onLastRowDown: (position: Int, retry: Boolean) -> Boolean,
     private val onRoomClicked: (LiveRoom) -> Unit,
     private val onNavigateToTab: () -> Unit,
     private val onRoomFocused: (Int, Long) -> Unit
@@ -27,7 +28,18 @@ class LiveRoomAdapter(
 
     fun getCurrentData(): List<LiveRoom> = liveRooms
 
+    fun isLastRow(position: Int): Boolean =
+        position in liveRooms.indices && position / columnCount == liveRooms.lastIndex / columnCount
+
     fun updateData(newLiveRooms: List<LiveRoom>) {
+        if (liveRooms === newLiveRooms) return
+        val oldSize = liveRooms.size
+        if (newLiveRooms.size > oldSize && newLiveRooms.subList(0, oldSize) == liveRooms) {
+            liveRooms = newLiveRooms
+            notifyItemRangeInserted(oldSize, newLiveRooms.size - oldSize)
+            return
+        }
+
         val diffCallback = object : DiffUtil.Callback() {
             override fun getOldListSize(): Int = liveRooms.size
             override fun getNewListSize(): Int = newLiveRooms.size
@@ -86,6 +98,11 @@ class LiveRoomAdapter(
                         if (bindingAdapterPosition in 0 until columnCount) {
                             onFirstRowUp(bindingAdapterPosition)
                             return@setOnKeyListener true
+                        }
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        val position = bindingAdapterPosition
+                        if (isLastRow(position)) {
+                            return@setOnKeyListener onLastRowDown(position, event.repeatCount == 0)
                         }
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                         if (bindingAdapterPosition == itemCount - 1) {
