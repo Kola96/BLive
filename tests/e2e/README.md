@@ -1,8 +1,10 @@
 # BLive 端到端测试（Python + uiautomator2）
 
-对运行在 Android TV 模拟器/真机上的 App 做黑盒集成测试。
+对运行在 Android TV 模拟器或真机上的应用做黑盒集成测试。[开发指南](../../docs/development.md) 介绍 Android SDK 和本地构建的配置。
 
 ## 环境准备
+
+需要 Python 3.10 或更高版本和可在 `PATH` 中找到的 `adb`。运行时只连接一台测试设备。安装 Debug 包后，使用 B 站客户端扫码登录，并确认关注列表中有正在直播的房间。以下命令在仓库根目录执行。
 
 ```bash
 # 1. 启动 Android TV 模拟器（或连接真机），确认在线
@@ -13,7 +15,7 @@ adb shell date && date
 
 # 3. 安装依赖（建议虚拟环境）
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r tests/e2e/requirements.txt
+python -m pip install -r tests/e2e/requirements.txt
 
 # 4. 构建并安装被测应用
 ./gradlew installDebug
@@ -23,7 +25,7 @@ pip install -r tests/e2e/requirements.txt
 
 ```bash
 pytest tests/e2e          # 全量
-pytest tests/e2e -k hevc  # 单条
+pytest tests/e2e -k hevc  # 只运行匹配 HEVC 的用例
 ```
 
 ## 实现要点（踩坑记录）

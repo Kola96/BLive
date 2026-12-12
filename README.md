@@ -13,7 +13,7 @@
 ## ✨ 功能特性
 
 - **📱 扫码登录**：使用 B站手机 App 扫码登录，同步关注列表与个人信息
-- **🎬 直播浏览**：推荐直播间、关注主播直播、两级分区浏览、直播间搜索
+- **🎬 直播浏览**：推荐直播间、关注主播直播、两级分区和直播间搜索，推荐与分区列表支持自动续页
 - **🎥 高清播放**：多档清晰度、多 CDN 线路与编码格式可选，切换流畅不黑屏
 - **💬 实时弹幕**：字号、透明度、速度、显示区域均可调节，断线自动重连
 - **🎮 遥控器适配**：专为电视遥控设计的焦点交互，播放页内即可完成所有设置
@@ -34,11 +34,11 @@
 
 ## 📥 下载与安装
 
-1. 前往 [Releases 页面](../../releases) 下载最新 APK。
-2. 拷贝到 U 盘并插入电视 / 盒子，通过文件管理器安装；或使用 ADB：
+1. 从 [GitHub Releases](https://github.com/Kola96/BLive/releases) 或 [Gitee 发行版](https://gitee.com/kola96/BLive/releases) 下载最新的 `BLive-release-vX.Y.Z.apk`。
+2. 拷贝到 U 盘并插入电视或盒子，通过文件管理器安装。也可以使用 ADB，将示例地址替换为电视的实际地址。
 
    ```bash
-   adb connect <电视IP地址>
+   adb connect 192.168.1.50
    adb install -r BLive-release-vX.X.X.apk
    ```
 
@@ -70,18 +70,17 @@
 - **弹幕**：自研 TCP 弹幕协议客户端
 - **其他**：Glide（图片加载）、ZXing（登录二维码）
 
-## 🏗 从源码构建
+## 🏗 开发与文档
 
 ```bash
-./gradlew assembleDebug      # 构建 Debug 包
-./gradlew assembleRelease    # 构建 Release 包（需先配置签名）
+./gradlew assembleDebug testDebugUnitTest
 ```
 
-环境要求、签名配置与 ADB 安装说明详见 [开发文档](docs/development.md)。
+环境配置、设备调试、自动化测试和双平台发布步骤见 [项目文档索引](docs/README.md)。
 
 ## 🤝 贡献
 
-欢迎提交 [Issue](../../issues) 与 Pull Request！
+欢迎提交 [Issue](https://github.com/Kola96/BLive/issues) 与 Pull Request！
 
 ## ⚠️ 免责声明
 

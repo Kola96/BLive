@@ -1,6 +1,6 @@
 # 弹幕渲染重写（单 View 统一绘制）实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> 已归档的实现计划。任务复选框保留原始记录，当前协作规则见 [AGENTS.md](../../../AGENTS.md)。
 
 **Goal:** 将 `SimpleDanmuView` 从「每条弹幕一个 TextView + ObjectAnimator」重写为「单 View 每帧统一 Canvas 绘制」，核心逻辑抽取为可 JVM 单测的 `DanmuEngine`。
 
@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- 设计依据：`docs/superpowers/specs/2026-09-08-danmu-rendering-rewrite-design.md`
+- 设计依据见 [弹幕渲染重写设计](design.md)
 - 对外 API 必须保持不变：`addDanmu(DanmuItem)`、`clear()`、`isDanmuEnabled`、`danmuSizeScale`、`danmuAlpha`、`danmuSpeedScale`、`danmuAreaRatio`
 - `DanmuEngine` 不得 import 任何 `android.*` 类（保证 JVM 可测）
 - 行为对齐：轨道 4–30 条按字号自适应；轨道满丢弃；基础时长 8000ms；关闭弹幕立即清屏；黑色描边宽度 = 1dp × 字号缩放；所有设置对在屏弹幕立即生效（速度变化重新锚定，不瞬移）
