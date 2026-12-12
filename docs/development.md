@@ -1,79 +1,61 @@
-# BLive 开发文档
+# BLive 开发指南
 
-本文档面向需要从源码构建、调试与打包 BLive 的开发者。
+本文档涵盖本地构建、安装和调试。分支与版本约定见 [AGENTS.md](../AGENTS.md)，双平台发布命令见 [发布指南](release.md)。
 
 ## 环境要求
 
-- Android Studio Iguana 或更高版本
-- JDK 17
-- Android SDK API 34（Min SDK 21）
+- JDK 17。Android Studio 的 Gradle JDK 也选用 JDK 17。
+- Android SDK Platform 34、Build Tools 和 Platform Tools。应用的最低支持版本为 API 21。
+- Android TV 真机或 Android TV 模拟器。项目通过 `./gradlew` 使用仓库指定的 Gradle 版本。
 
-## 构建与运行（Debug）
-
-1. 克隆仓库
+## 构建和运行 Debug 包
 
 ```bash
-git clone https://github.com/your-username/BLive.git
+git clone https://github.com/Kola96/BLive.git
 cd BLive
+git switch dev
+./gradlew assembleDebug testDebugUnitTest
 ```
 
-2. 打开项目  
-启动 Android Studio，选择 `Open` 并指向 `BLive` 目录。
-
-3. 同步依赖  
-等待 Gradle Sync 完成。
-
-4. 运行项目  
-- 连接 Android TV 设备或启动 Android TV 模拟器。
-- 点击 Android Studio 顶部 `Run` 按钮。  
-或在项目根目录执行：
+也可以在 Android Studio 打开仓库根目录，完成 Gradle Sync 后选择 TV 设备运行。命令行可在设备连接后执行以下步骤。
 
 ```bash
-./gradlew assembleDebug
+adb devices
+./gradlew installDebug
+adb shell am start -n com.blive.tv/.MainActivity
 ```
 
-## 签名配置（Release，可选）
+Debug APK 位于 `app/build/outputs/apk/debug/`，文件名为 `BLive-debug-vX.Y.Z.apk`。
 
-项目默认使用 Debug 签名。若需要构建正式签名 Release 包，请配置 `local.properties`：
+## 签名构建
 
-1. 生成您自己的 Keystore 文件（`.jks`）。
-2. 在项目根目录创建或编辑 `local.properties`。
-3. 添加以下配置：
+Debug 构建使用本机的调试密钥。官方 Release 使用上一正式版的签名密钥，以便用户直接覆盖升级。在仓库根目录的 `local.properties` 中配置以下字段，替换为本地实际值。
 
 ```properties
+sdk.dir=/path/to/Android/sdk
 storeFile=/path/to/your/keystore.jks
 storePassword=your_store_password
-keyAlias=your_key_alias
+keyAlias=your_signing_key_alias
 keyPassword=your_key_password
 ```
 
-注意事项：
-- `local.properties` 含敏感信息，不要提交到版本控制系统。
-- `.jks` 文件不要提交到版本控制系统。
-
-4. 生成 Release 包：
+签名文件和 `local.properties` 保存在本地。构建后还要验证 APK 的签名和版本，详情见 [发布指南](release.md#2-合并发布分支并构建)。
 
 ```bash
-./gradlew assembleRelease
+./gradlew assembleRelease testReleaseUnitTest
 ```
 
-## 安装到电视（ADB）
+Release APK 位于 `app/build/outputs/apk/release/`，文件名为 `BLive-release-vX.Y.Z.apk`。
 
-如果要安装本地构建的 APK：
+## TV 调试
 
-1. 构建 Debug 包：
+真机启用 ADB 后可通过网络连接，将示例地址替换为电视的实际地址。已有 APK 可以用 `adb install -r` 覆盖安装，前提是设备上的应用与该 APK 使用相同签名。调试包和正式包签名不同时，使用独立测试设备或模拟器。
 
 ```bash
-./gradlew assembleDebug
+adb connect 192.168.1.50
+adb install -r /path/to/BLive-release-vX.Y.Z.apk
 ```
 
-2. 产物目录：
-- Debug：`app/build/outputs/apk/debug/`
-- Release：`app/build/outputs/apk/release/`
+扫码、列表或播放请求出现 HTTPS 证书校验错误时，先用 `adb shell date` 和 `date` 核对设备与宿主机的时钟。模拟器时钟不准时可冷启动，重新联网后确认时间同步。如果 Android TV 模拟器启动后未连接虚拟 Wi‑Fi，可运行 `scripts/fix-emu-wifi.sh` 补连。
 
-3. 安装到电视：
-
-```bash
-adb connect <电视IP地址>
-adb install -r app/build/outputs/apk/debug/<debug-apk文件名>.apk
-```
+遥控器焦点、播放和弹幕的自动化测试见 [端到端测试指南](../tests/e2e/README.md)。
