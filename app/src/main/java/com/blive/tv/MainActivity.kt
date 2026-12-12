@@ -21,6 +21,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.RecyclerView
 import com.blive.tv.ui.login.LoginEvent
 import com.blive.tv.ui.login.LoginRepository
 import com.blive.tv.ui.login.LoginScreenState
@@ -34,6 +35,7 @@ import com.blive.tv.ui.main.AreaTagAdapter
 import com.blive.tv.ui.main.AreaTagItem
 import com.blive.tv.ui.main.FocusAction
 import com.blive.tv.ui.main.FocusOrchestrator
+import com.blive.tv.ui.main.FocusRegion
 import com.blive.tv.ui.main.FocusResolution
 import com.blive.tv.ui.main.MainScreenState
 import com.blive.tv.ui.main.MainTabType
@@ -104,8 +106,7 @@ class MainActivity : AppCompatActivity() {
     // 若用 false 初始化会被"变化检测"跳过 renderLoginState，侧边栏保持 XML 默认（登录 tab 隐藏、其余 tab 可见）
     private var isLoggedIn: Boolean? = null
     private var lastClickedRoomId: Long = -1L
-    private var lastRenderedRoomKey: String = ""
-    private var lastAdapterDataKey: String = ""
+    private var displayedPartitionArea: Pair<Int, Int>? = null
     private var currentLiveListState: LiveListState = LiveListState.Loading
     private var currentTab: MainTabType = MainTabType.Login
     private var isShowingSearchResult: Boolean = false
@@ -278,6 +279,7 @@ class MainActivity : AppCompatActivity() {
             gridTitle = gridTitle,
             gridView = gridView,
             loadingContainer = loadingContainer,
+            appendProgress = findViewById(R.id.live_list_append_progress),
             emptyContainer = emptyContainer,
             errorContainer = errorContainer,
             emptyRefreshButton = emptyRefreshButton,
@@ -287,6 +289,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun initGrid() {
         val gridColumnCount = resolveGridColumnCount()
+        val prefetchDistance = gridColumnCount * 4
         liveRoomAdapter = LiveRoomAdapter(
             columnCount = gridColumnCount,
             onFirstRowUp = {
@@ -294,6 +297,7 @@ class MainActivity : AppCompatActivity() {
                     viewModel.onPartitionGridBackRequested()
                 }
             },
+            onLastRowDown = { position, retry -> requestMoreRooms(position, prefetchDistance, retry) },
             onRoomClicked = { liveRoom ->
                 lastClickedRoomId = liveRoom.roomId
                 lastPlayEntryTab = currentTab
@@ -312,6 +316,7 @@ class MainActivity : AppCompatActivity() {
             onNavigateToTab = { viewModel.onNavigateBackToTab() },
             onRoomFocused = { position, roomId ->
                 viewModel.onGridFocused(currentTab, position, roomId)
+                requestMoreRooms(position, prefetchDistance)
             }
         )
         viewRefs.gridView.adapter = liveRoomAdapter
@@ -321,6 +326,43 @@ class MainActivity : AppCompatActivity() {
         viewRefs.gridView.setScrollEnabled(true)
         viewRefs.gridView.isFocusable = true
         viewRefs.gridView.isFocusableInTouchMode = true
+        viewRefs.gridView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0) return
+
+                var lastVisiblePosition = RecyclerView.NO_POSITION
+                for (index in 0 until recyclerView.childCount) {
+                    val child = recyclerView.getChildAt(index)
+                    if (child.bottom > 0 && child.top < recyclerView.height) {
+                        lastVisiblePosition = maxOf(lastVisiblePosition, recyclerView.getChildAdapterPosition(child))
+                    }
+                }
+                requestMoreRooms(lastVisiblePosition, prefetchDistance)
+            }
+        })
+    }
+
+    private fun requestMoreRooms(position: Int, prefetchDistance: Int, retry: Boolean = false): Boolean {
+        val state = viewModel.screenState.value
+        if (state.selectedTab != currentTab) return false
+        val rooms = when (currentTab) {
+            MainTabType.Recommend -> state.recommendRooms
+            MainTabType.Partition -> state.partitionRooms
+            else -> return false
+        }
+        if (rooms !== liveRoomAdapter.getCurrentData()) return false
+
+        return viewModel.loadMoreRooms(currentTab, position, prefetchDistance, retry)
+    }
+
+    private fun isWaitingAtGridEnd(state: MainScreenState): Boolean {
+        val isAppending = when (state.selectedTab) {
+            MainTabType.Recommend -> state.isAppendingRecommend
+            MainTabType.Partition -> state.isAppendingPartition
+            else -> false
+        }
+        val focus = state.focusRegion as? FocusRegion.Grid ?: return false
+        return isAppending && focus.tab == state.selectedTab && liveRoomAdapter.isLastRow(focus.position)
     }
 
     private fun resolveGridColumnCount(): Int = 4
@@ -505,6 +547,7 @@ class MainActivity : AppCompatActivity() {
                         val previousTab = currentTab
                         val previousIsLoggedIn = isLoggedIn
                         val previousShowingSearchResult = isShowingSearchResult
+                        val previousLiveListState = currentLiveListState
                         
                         currentTab = state.selectedTab
                         isLoggedIn = state.isLoggedIn
@@ -612,19 +655,21 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         if (isLiveListTab(state.selectedTab)) {
-                            val isStateChanged = previousTab != state.selectedTab || previousShowingSearchResult != state.isShowingSearchResult
-                            if (isStateChanged && activeListState == LiveListState.Content) {
+                            val partitionArea = if (state.selectedTab == MainTabType.Partition) {
+                                state.selectedLevel1AreaId to state.selectedLevel2AreaId
+                            } else null
+                            val changedGrid = previousTab != state.selectedTab ||
+                                previousShowingSearchResult != state.isShowingSearchResult ||
+                                (partitionArea != null &&
+                                    (partitionArea != displayedPartitionArea || previousLiveListState != LiveListState.Content))
+                            displayedPartitionArea = partitionArea
+                            liveRoomAdapter.updateData(activeRooms)
+                            if (changedGrid && activeListState == LiveListState.Content) {
                                 prepositionGrid(state, state.selectedTab, activeRooms)
                             }
-                            liveRoomAdapter.updateData(activeRooms)
                             uiRenderer.renderLiveListState(activeListState)
-                            if (activeListState == LiveListState.Content) {
-                                val roomKey = buildRoomKey(activeRooms)
-                                lastRenderedRoomKey = roomKey
-                            } else {
-                                lastRenderedRoomKey = ""
-                            }
                         }
+                        uiRenderer.renderAppendProgress(isWaitingAtGridEnd(state))
 
                         if (state.selectedTab == MainTabType.Login && previousTab != MainTabType.Login) {
                             loginViewModel.startLoginFlow()
@@ -836,10 +881,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun isLiveListTab(tab: MainTabType): Boolean {
         return tab == MainTabType.Recommend || tab == MainTabType.Following || tab == MainTabType.Partition || tab == MainTabType.Search
-    }
-
-    private fun buildRoomKey(liveRooms: List<LiveRoom>): String {
-        return liveRooms.joinToString(separator = ",") { it.roomId.toString() }
     }
 
     private fun resolveRestorePosition(state: MainScreenState, tab: MainTabType, liveRooms: List<LiveRoom>): Int? {
